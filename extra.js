@@ -1,6 +1,7 @@
 // 직접 적기 · 신호 · 맞춤 · 사용법 · 설치 화면. app.js 가 넘겨준 것만 쓴다.
 import { METRICS, checkRule, evaluate, rehearse, ruleText } from './signals.js';
 import { sampleData } from './sample.js';
+import { inApp } from './parse.js';
 
 export function setupExtra({ $, esc, won, store, localDay, toN, allFills, codeMap, book, buildNow, noteOf, refresh, personal }) {
   // ---------- 직접 적기 ----------
@@ -170,6 +171,13 @@ export function setupExtra({ $, esc, won, store, localDay, toN, allFills, codeMa
   // ---------- 설치 ----------
   $('install-box').hidden = personal;
   if (!personal) {
+    const inside = inApp(navigator.userAgent, location.href);
+    $('inapp').hidden = !inside;
+    if (inside) {
+      $('inapp-text').textContent = `지금 ${inside.name} 안에서 열렸습니다. 여기서는 설치가 안 되고 적은 기록도 따로 저장되니, ${/iPhone|iPad/.test(navigator.userAgent) ? '사파리로' : '크롬으로'} 다시 열어 주세요.`;
+      $('inapp-go').hidden = !inside.go;
+      $('inapp-go').href = inside.go;
+    }
     let ask = null;
     const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
     if (installed) $('install-out').textContent = '이 기기에 설치되어 있습니다.';

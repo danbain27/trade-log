@@ -28,3 +28,13 @@ export function parseNote(text, codes = {}) {
   const name = known || bare.split(' ').find((w) => !NOISE.test(w)) || '알 수 없음';
   return { kind: 'fill', status: known ? '잠정' : '확인 필요', why: known ? '' : '종목코드를 못 찾음', broker, side, qty, px, name, code: codes[known] || '', ord };
 }
+
+// 카카오톡 같은 앱 안의 브라우저인지(설치가 안 되고 기록도 따로 저장된다). 아니면 null
+export function inApp(ua, url) {
+  const name = /KAKAOTALK/i.test(ua) ? '카카오톡' : /NAVER\(inapp/i.test(ua) ? '네이버 앱' : /Instagram/i.test(ua) ? '인스타그램' : /FBAN|FBAV/i.test(ua) ? '페이스북' : /\bLine\//i.test(ua) ? '라인' : '';
+  if (!name) return null;
+  const clean = url.split('#')[0];
+  const go = name === '카카오톡' ? `kakaotalk://web/openExternal?url=${encodeURIComponent(clean)}`
+    : /Android/i.test(ua) ? `intent://${clean.replace(/^https?:\/\//, '')}#Intent;scheme=https;package=com.android.chrome;end` : '';
+  return { name, go };
+}

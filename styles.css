@@ -26,6 +26,7 @@ nav.tabs a[aria-current="page"]{background:var(--accent);color:var(--accent-ink)
 .seg{display:flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:var(--surface)}
 .seg button{background:transparent;color:var(--sub);border:0;border-radius:0;padding:6px 10px;font-size:12px;font-weight:500}
 .seg button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+.banner a{color:inherit;font-weight:600;white-space:nowrap}
 .banner{margin:8px 0 0;padding:8px 12px;border-radius:10px;background:var(--warn-soft);color:var(--warn);font-size:13px}
 section,.stack{display:flex;flex-direction:column;gap:14px}
 section{margin-top:12px}
