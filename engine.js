@@ -25,6 +25,11 @@ export function sellReason(f, firstDay) {
   return '시장가';
 }
 
+// 시각을 모르는 체결(빈칸 = 00:00:00)은 그날 산 것을 맨 앞, 판 것을 맨 뒤로 본다. 같은 시각이면 넣은 순서.
+const clock = (f) => (!f.t || f.t === '00:00:00' ? (f.side === '매수' ? '00:00:00' : '99:99:99') : f.t);
+const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+export const byTime = (a, b) => cmp(a.d, b.d) || cmp(clock(a), clock(b)) || a.id.localeCompare(b.id, 'en', { numeric: true });
+
 // demoRate: 모의 계좌에 물릴 수수료율. 실거래 계좌는 늘 실거래 수수료.
 // rid = 계좌|처음 산 날|종목. 산 것과 판 것이 같은 rid 를 나눠 가져 태그·메모를 함께 쓴다.
 export function buildBook(fills, demoRate = FEE.mock) {
@@ -32,7 +37,7 @@ export function buildBook(fills, demoRate = FEE.mock) {
   const ridOf = new Map();
   const trades = [];
   const orphans = [];
-  for (const f of [...fills].sort((a, b) => (a.d + a.t + a.id).localeCompare(b.d + b.t + b.id))) {
+  for (const f of [...fills].sort(byTime)) {
     const code = f.code || f.name;
     const k = `${acctKey(f)}|${code}`;
     const c = costOf(f, demoRate);
@@ -146,7 +151,7 @@ export function roundsOf(fills, b) {
   const left = new Map(b.pos.map((p) => [p.rid, p]));
   const done = new Map();
   for (const t of b.trades) done.set(t.rid, [...(done.get(t.rid) || []), t]);
-  for (const f of [...fills].sort((x, y) => (x.d + x.t + x.id).localeCompare(y.d + y.t + y.id))) {
+  for (const f of [...fills].sort(byTime)) {
     const rid = b.ridOf.get(f.id);
     let r = m.get(rid);
     if (!r) {

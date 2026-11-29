@@ -1,0 +1,12 @@
+# 거래 기록은 저장소에 넣지 않는다
+*.csv*
+*.tsv*
+*.txt
+*.xls*
+*.zip
+*.bak
+*.pdf
+매매장부_*
+*.json
+!package.json
+data/

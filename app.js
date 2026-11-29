@@ -415,9 +415,9 @@ $('csv-file').addEventListener('change', async (e) => {
   const buf = await file.arrayBuffer();
   let text = new TextDecoder('utf-8').decode(buf);
   if (text.includes('�')) text = new TextDecoder('euc-kr').decode(buf);
-  const r = fromCsv(text, myFills());
-  store.add(r);
-  $('csv-out').textContent = `확정 ${r.fills.length}건(잠정에서 바뀐 것 ${r.replace.length}건) · 이미 있던 체결 ${r.dup}건${r.bad.length ? ` · 읽지 못한 줄 ${r.bad.length}개(${r.bad.slice(0, 5).join(', ')}번째)` : ''}`;
+  const r = fromCsv(text, myFills(), localDay());
+  if (!r.error) store.add(r);
+  $('csv-out').textContent = r.error ? `넣지 않았습니다. ${r.error}` : `확정 ${r.fills.length}건(잠정에서 바뀐 것 ${r.replace.length}건) · 이미 있던 체결 ${r.dup}건${r.bad.length ? ` · 읽지 못한 줄 ${r.bad.length}개(${r.bad.slice(0, 5).map((x) => `${x}번째: ${r.why[x]}`).join(', ')})` : ''}`;
   e.target.value = '';
   renderAll();
 });

@@ -1,0 +1,13 @@
+{
+  "name": "trade-log",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node tools/serve.mjs",
+    "bump": "node tools/bump.mjs",
+    "test": "node --test"
+  }
+}
