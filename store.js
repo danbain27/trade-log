@@ -10,7 +10,7 @@ export const DEFAULTS = {
     { id: 'r4', metric: 'review', value: 1, acct: '', on: true },
   ],
 };
-const blank = () => ({ notes: {}, fills: [], cash: [], inbox: [], fired: [], set: structuredClone(DEFAULTS), started: false });
+const blank = () => ({ notes: {}, fills: [], cash: [], inbox: [], fired: [], prices: {}, set: structuredClone(DEFAULTS), started: false, sampleSeen: false, hideSample: false });
 const valid = (j) => j && typeof j === 'object' && j.notes && typeof j.notes === 'object'
   && [j.fills, j.cash, j.inbox, j.fired].every(Array.isArray) && j.set && [j.set.tags, j.set.mistakes, j.set.fields, j.set.rules].every(Array.isArray);
 
@@ -50,6 +50,27 @@ export function createStore(storage, key = 'trade-log.v2') {
     fired: () => s.fired,
     set: () => s.set,
     started: () => s.started,
+    prices: () => s.prices,
+    setPrice(key, px, d) {
+      if (px > 0) s.prices[key] = { px, d };
+      else delete s.prices[key];
+      return commit();
+    },
+    sampleSeen: () => s.sampleSeen,
+    sampleHidden: () => s.hideSample,
+    hideSample(on) {
+      s.hideSample = on;
+      return commit();
+    },
+    addSample(x) {
+      s.fills.push(...x.fills);
+      s.cash.push(...x.cash);
+      Object.assign(s.notes, x.notes);
+      Object.assign(s.prices, x.prices);
+      s.sampleSeen = true;
+      s.hideSample = false;
+      return commit();
+    },
     start() {
       s.started = true;
       return commit();
@@ -63,9 +84,9 @@ export function createStore(storage, key = 'trade-log.v2') {
       return commit();
     },
     // 처음 울린 신호만 골라 남기고 돌려준다
-    fire(list, when) {
+    fire(list, when, sample = false) {
       const have = new Set(s.fired.map((x) => x.id));
-      const fresh = list.filter((x) => !have.has(x.id)).map((x) => ({ ...x, t: when }));
+      const fresh = list.filter((x) => !have.has(x.id)).map((x) => ({ ...x, t: when, ...(sample ? { sample } : {}) }));
       if (fresh.length) {
         s.fired = [...fresh, ...s.fired].slice(0, 300);
         commit();
@@ -98,8 +119,10 @@ export function createStore(storage, key = 'trade-log.v2') {
     removeSample() {
       s.fills = s.fills.filter((f) => f.src !== '예시');
       s.cash = s.cash.filter((c) => c.src !== '예시');
-      s.notes = Object.fromEntries(Object.entries(s.notes).filter(([, n]) => !n.sample));
-      s.fired = [];
+      s.notes = Object.fromEntries(Object.entries(s.notes).filter(([k]) => !k.startsWith('예시 ')));
+      s.prices = Object.fromEntries(Object.entries(s.prices).filter(([k]) => !k.startsWith('예시|')));
+      s.fired = s.fired.filter((x) => !x.sample);
+      s.sampleSeen = true;
       return commit();
     },
     dump: () => JSON.stringify(s),

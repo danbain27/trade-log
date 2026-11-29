@@ -102,3 +102,72 @@ export function drawdown(start, steps) {
   }
   return { end: e, mdd };
 }
+
+// 기간 이름 -> [첫날, 끝날]. 빈 칸은 끝이 없다는 뜻. 한 주는 월요일에 시작한다.
+export function periodRange(kind, today, from = '', to = '') {
+  const iso = (x) => x.toISOString().slice(0, 10);
+  const at = (n) => iso(new Date(Date.parse(today) - n * 864e5));
+  const [y, m] = today.split('-').map(Number);
+  switch (kind) {
+    case 'today': return [today, today];
+    case 'week': return [at((new Date(Date.parse(today)).getUTCDay() + 6) % 7), today];
+    case 'lastweek': {
+      const n = (new Date(Date.parse(today)).getUTCDay() + 6) % 7;
+      return [at(n + 7), at(n + 1)];
+    }
+    case 'month': return [`${today.slice(0, 7)}-01`, today];
+    case 'lastmonth': return [iso(new Date(Date.UTC(y, m - 2, 1))), iso(new Date(Date.UTC(y, m - 1, 0)))];
+    case 'd30': return [at(29), today];
+    case 'd90': return [at(89), today];
+    case 'year': return [`${y}-01-01`, today];
+    case 'custom': return from && to && from > to ? [to, from] : [from, to];
+    default: return ['', ''];
+  }
+}
+export const inPeriod = (d, [a, b]) => (!a || d >= a) && (!b || d <= b);
+
+// 날짜별 실현손익과 누적. 막대가 너무 많아지면 주(월요일)·달로 묶는다.
+export function flow(trades, max = 60) {
+  const iso = (x) => x.toISOString().slice(0, 10);
+  const keys = {
+    day: (d) => d,
+    week: (d) => iso(new Date(Date.parse(d) - ((new Date(Date.parse(d)).getUTCDay() + 6) % 7) * 864e5)),
+    month: (d) => d.slice(0, 7),
+  };
+  const pack = (unit) => groupBy(trades, (t) => keys[unit](t.d)).sort((a, b) => a.k.localeCompare(b.k));
+  const unit = ['day', 'week'].find((u) => pack(u).length <= max) || 'month';
+  let sum = 0;
+  return { unit, rows: pack(unit).map((r) => { sum += r.pnl; return { ...r, sum }; }) };
+}
+
+// 처음 사서 다 팔 때까지를 한 줄로. 산 것·판 것의 평균가와 수량, 실현손익.
+export function roundsOf(fills, b) {
+  const m = new Map();
+  const left = new Map(b.pos.map((p) => [p.rid, p]));
+  const done = new Map();
+  for (const t of b.trades) done.set(t.rid, [...(done.get(t.rid) || []), t]);
+  for (const f of [...fills].sort((x, y) => (x.d + x.t + x.id).localeCompare(y.d + y.t + y.id))) {
+    const rid = b.ridOf.get(f.id);
+    let r = m.get(rid);
+    if (!r) {
+      r = { rid, broker: f.broker, acct: f.acct, code: f.code, name: f.name, first: f.d, last: f.d, bq: 0, buy: 0, sq: 0, sell: 0, fills: [], key: '' };
+      m.set(rid, r);
+    }
+    r.fills.push(f);
+    r.last = f.d;
+    r.key = f.d + f.t + f.id;
+    if (f.side === '매수') {
+      r.bq += f.qty;
+      r.buy += f.qty * f.px;
+    } else {
+      r.sq += f.qty;
+      r.sell += f.qty * f.px;
+    }
+  }
+  return [...m.values()].map((r) => {
+    const t = done.get(r.rid) || [];
+    const basis = t.reduce((a, x) => a + x.basis, 0);
+    const pnl = t.reduce((a, x) => a + x.pnl, 0);
+    return { ...r, left: left.get(r.rid)?.qty || 0, trades: t, buyAvg: r.bq ? r.buy / r.bq : 0, sellAvg: r.sq ? r.sell / r.sq : 0, pnl, ret: basis ? pnl / basis : 0, cost: t.reduce((a, x) => a + x.cost, 0) };
+  }).sort((a, c) => c.key.localeCompare(a.key));
+}

@@ -1,5 +1,6 @@
-import { FEE, acctKey, buildBook, costOf, drawdown, groupBy, summary } from './engine.js';
+import { FEE, acctKey, buildBook, costOf, drawdown, flow, groupBy, inPeriod, periodRange, roundsOf, summary } from './engine.js';
 import { CSV_HEAD, fromCsv, fromNotes } from './ingest.js';
+import { sampleData } from './sample.js';
 import { setupExtra } from './extra.js';
 import { byField } from './signals.js';
 import { createStore } from './store.js';
@@ -14,7 +15,7 @@ const cls = (n) => (n > 0 ? 'up' : n < 0 ? 'down' : '');
 const WD = '일월화수목금토';
 const wday = (d) => WD[new Date(`${d}T00:00:00`).getDay()];
 const dayName = (d) => `${+d.slice(5, 7)}월 ${+d.slice(8)}일 (${wday(d)})`;
-const VIEWS = ['fills', 'holdings', 'trades', 'stats', 'signals', 'inbox', 'custom', 'guide'];
+const VIEWS = ['fills', 'holdings', 'trades', 'signals', 'inbox', 'custom', 'guide'];
 const localDay = (x = new Date()) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
 const toN = (s) => (String(s).trim() ? Number(String(s).replace(/[,\s]/g, '').replace('−', '-')) : NaN);
 
@@ -29,9 +30,14 @@ try {
 const PERSONAL = document.documentElement.dataset.edition !== 'share';
 const store = createStore(storage, PERSONAL ? 'trade-log.my' : 'trade-log.v2');
 let loadError = '';
-let costKey = 'mock';
+const costKey = 'mock'; // 데모 계좌는 실제로 빠져나간 모의 수수료로 센다(실거래 계좌는 늘 실거래 수수료)
+let subView = 'sum'; // 결과 탭: sum 요약 · list 거래 목록
 const isDemo = (x) => x.acct === '모의';
-const allFills = () => [...DEMO.fills, ...store.fills()];
+const isSample = (x) => x.src === '예시';
+const shown = (x) => !(isSample(x) && store.sampleHidden());
+const allFills = () => [...DEMO.fills, ...store.fills().filter(shown)];
+const myFills = () => allFills().filter((f) => !isSample(f));
+const allCash = () => store.cash().filter(shown);
 const book = (key = costKey) => buildBook(allFills(), FEE[key]);
 const codeMap = () => Object.fromEntries(allFills().filter((f) => f.code).map((f) => [f.name, f.code]));
 // 데모는 전부 갭하락 전략이라 따로 적지 않아도 그 태그가 붙는다
@@ -64,26 +70,36 @@ function demoInfo(rid) {
 }
 
 // ---------- 기록 ----------
-function fillRow(f, rid) {
+// 올해가 아니면 연도까지 적는다
+function shortDay(d) {
+  const md = d.slice(5).replace('-', '/');
+  return d.slice(0, 4) === localDay().slice(0, 4) ? md : `${d.slice(2, 4)}/${md}`;
+}
+const tableHead = (cols) => `<div class="tb th" role="row">${cols.map((c, i) => `<span role="columnheader"${i > 1 ? ' class="n"' : ''}>${c}</span>`).join('')}</div>`;
+const money = (v) => won(Math.round(v));
+// 펼쳤을 때 보이는 체결 하나하나
+function fillLine(f) {
   const c = costOf(f, FEE[costKey]);
-  const own = !isDemo(f);
-  return `<details class="row"><summary><span class="side ${f.side === '매수' ? 'b' : 's'}">${esc(f.side)}</span>
-    <div><div class="r-name">${esc(f.name)}</div><div class="r-sub"><span>${esc(f.t.slice(0, 5))}</span><span>${esc(acctKey(f))}</span>${chip(f.status)}${tagChips(noteOf(rid))}</div></div>
-    <div class="r-amt">${won(c.amt)}원<small>${won(f.qty)}주 × ${won(f.px)}원</small></div></summary>
-    <div class="detail"><dl>
-      <dt>${isDemo(f) ? '주문 일시' : '일시'}</dt><dd>${esc(f.d)} ${esc(f.t)}</dd>
-      <dt>증권사·계좌</dt><dd>${esc(f.broker)} · ${esc(f.acct)}</dd>
-      <dt>종목</dt><dd>${esc(f.name)} · ${esc(f.code) || '코드 없음'}</dd>
-      <dt>수량·체결가</dt><dd>${won(f.qty)}주 · ${won(f.px)}원${f.kind ? ` (${esc(f.kind)} 주문)` : ''}</dd>
-      <dt>수수료·세금</dt><dd>${won(c.fee)}원 · ${won(c.tax)}원${c.est ? ' <span class="chip wait">추정</span>' : ''}</dd>
-      <dt>주문번호</dt><dd>${esc(f.ord) || '—'}</dd><dt>출처</dt><dd>${esc(f.src)}</dd>
-      ${f.raw ? `<dt>원문</dt><dd class="raw">${esc(f.raw)}</dd>` : ''}${demoInfo(rid)}</dl>
-      ${f.status === '확인 필요' ? `<div class="fix"><input data-name aria-label="종목명" value="${esc(f.name)}"><input data-code aria-label="종목코드" placeholder="코드(없어도 됨)" maxlength="6"><button type="button" data-fix="${esc(f.id)}">종목 고치기</button></div>` : ''}
-      ${editor(rid)}${own ? `<div class="btns"><button type="button" class="ghost" data-del="${esc(f.id)}">이 기록 지우기</button></div>` : ''}</div></details>`;
+  return `<div class="one"><div><b class="${f.side === '매수' ? 'up' : 'down'}">${esc(f.side)}</b> ${esc(shortDay(f.d))} ${esc(f.t.slice(0, 5))}${f.kind ? ` ${esc(f.kind)}` : ''} ${f.status === '확정' ? '' : chip(f.status)}</div><div class="n">${won(f.qty)}주 × ${won(f.px)}원 = <b>${won(c.amt)}원</b></div>
+    <div class="r-sub"><span>수수료 ${won(c.fee)}${f.side === '매도' ? ` · 세금 ${won(c.tax)}` : ''}${c.est ? ' (추정)' : ''}</span><span>${esc(f.src)}${f.ord ? ` ${esc(f.ord)}` : ''}</span></div>
+    ${isDemo(f) ? '' : `<button type="button" class="ghost mini" data-del="${esc(f.id)}">지우기</button>`}
+    ${f.raw ? `<div class="raw">${esc(f.raw)}</div>` : ''}
+    ${f.status === '확인 필요' ? `<div class="fix"><input data-name aria-label="종목명" value="${esc(f.name)}"><input data-code aria-label="종목코드" placeholder="코드(없어도 됨)" maxlength="6"><button type="button" data-fix="${esc(f.id)}">종목 고치기</button></div>` : ''}</div>`;
+}
+function roundRow(r) {
+  const st = [...new Set(r.fills.map((f) => f.status))].filter((x) => x !== '확정');
+  const why = [...new Set(r.trades.map((t) => t.reason).filter(Boolean))];
+  const open = r.left > 0;
+  return `<details class="row"><summary class="tb"><span><b>${esc(shortDay(r.first))}</b>${r.last !== r.first ? `<small>~${esc(shortDay(r.last))}</small>` : ''}</span><span class="r-name">${esc(r.name)}</span>
+    <span class="n">${won(r.bq || r.sq)}${open && r.sq ? `<small>${won(r.left)} 남음</small>` : ''}</span><span class="n">${r.bq ? money(r.buyAvg) : '—'}</span><span class="n">${r.sq ? money(r.sellAvg) : '<i class="chip wait">보유</i>'}</span>
+    <span class="n ${r.trades.length ? cls(Math.round(r.pnl)) : ''}">${r.trades.length ? `<b>${sgn(r.pnl)}</b><small>${pct(r.ret)}</small>` : '—'}</span>
+    <span class="r-sub sub"><span>${esc(acctKey(r))}</span>${r.broker === '예시' ? '<span class="chip wait">예시</span>' : ''}${st.map(chip).join('')}${why.map((x) => `<span class="chip ${x === '전날 잔고' ? 'warn' : ''}">${esc(x)}</span>`).join('')}${tagChips(noteOf(r.rid))}</span></summary>
+    <div class="detail"><div class="ones">${r.fills.map(fillLine).join('')}</div>
+      <dl>${r.bq ? `<dt>산 금액</dt><dd>${won(r.buy)}원 (${won(r.bq)}주)</dd>` : ''}${r.sq ? `<dt>판 금액</dt><dd>${won(r.sell)}원 (${won(r.sq)}주)</dd>` : ''}${r.trades.length ? `<dt>수수료·세금</dt><dd>${won(r.cost)}원</dd>` : ''}<dt>종목코드</dt><dd>${esc(r.code) || '없음'}</dd>${demoInfo(r.rid)}</dl>${editor(r.rid)}</div></details>`;
 }
 function cashRow(c) {
-  return `<details class="row"><summary><span class="side c">${esc(c.kind)}</span><div><div class="r-name">${esc(c.note || c.kind)}</div><div class="r-sub"><span>${esc(acctKey(c))}</span><span class="chip">현금 흐름</span></div></div>
-    <div class="r-amt">${c.kind === '출금' ? '−' : '+'}${won(c.amt)}원</div></summary><div class="detail"><dl><dt>일자</dt><dd>${esc(c.d)}</dd></dl>${c.id ? `<div class="btns"><button type="button" class="ghost" data-del="${esc(c.id)}">이 기록 지우기</button></div>` : ''}</div></details>`;
+  return `<details class="row"><summary class="tb cash"><span><b>${esc(shortDay(c.d))}</b></span><span class="r-name">${esc(c.note || c.kind)}</span><span class="n">${c.kind === '출금' ? '−' : '+'}${won(c.amt)}원</span>
+    <span class="r-sub sub"><span>${esc(acctKey(c))}</span>${isSample(c) ? '<span class="chip wait">예시</span>' : ''}<span class="chip ok">${esc(c.kind)}</span></span></summary><div class="detail"><dl><dt>일자</dt><dd>${dayName(c.d)}</dd></dl>${c.id ? `<div class="btns"><button type="button" class="ghost" data-del="${esc(c.id)}">이 기록 지우기</button></div>` : ''}</div></details>`;
 }
 function demoDay(x) {
   if (!x.done) return '데모봇이 끝까지 돌지 못함';
@@ -92,57 +108,182 @@ function demoDay(x) {
 }
 function renderFills() {
   const [fb, fa, fs, q] = ['f-broker', 'f-acct', 'f-status', 'f-q'].map((id) => $(id).value.trim());
-  const ok = (x) => (!fb || x.broker === fb) && (!fa || x.acct === fa);
-  const { ridOf, orphans } = book();
-  const items = allFills().filter((f) => ok(f) && (!fs || f.status === fs) && (!q || f.name.includes(q) || f.code.includes(q)));
-  const cash = !fs && !q ? [...store.cash(), ...(DEMO.start ? [{ d: DEMO.days[0].d, broker: '키움', acct: '모의', kind: '입금', amt: DEMO.start, note: '모의 투자금' }] : [])].filter(ok) : [];
-  const demoDays = !fs && !q && ok({ broker: '키움', acct: '모의' }) ? DEMO.days : [];
-  const days = [...new Set([...items, ...cash, ...demoDays].map((x) => x.d))].sort().reverse();
-  const lost = orphans.filter(ok);
+  const range = periodRange($('f-period').value, localDay(), $('f-from').value, $('f-to').value);
+  const ok = (x) => (!fb || x.broker === fb) && (!fa || x.acct === fa) && inPeriod(x.d, range);
+  const hit = (f) => ok(f) && (!fs || f.status === fs) && (!q || f.name.includes(q) || f.code.includes(q));
+  const b = book();
+  const { orphans, trades } = b;
+  const items = allFills().filter(hit);
+  const cash = !fs && !q ? [...allCash(), ...(DEMO.start ? [{ d: DEMO.days[0].d, broker: '키움', acct: '모의', kind: '입금', amt: DEMO.start, note: '모의 투자금' }] : [])].filter(ok) : [];
+  // 조건에 맞는 체결이 하나라도 있는 거래를 통째로 보여 준다
+  const rounds = roundsOf(allFills(), b).filter((r) => r.fills.some(hit));
+  const rows = [...rounds.map((r) => ({ k: r.key, r })), ...cash.map((c) => ({ k: c.d, c }))].sort((x, y) => y.k.localeCompare(x.k));
+  const lost = orphans.filter(hit);
+  const n = (side) => items.filter((f) => f.side === side).length;
+  $('f-range').hidden = $('f-period').value !== 'custom';
+  $('f-note').hidden = !rows.length;
+  $('f-note').textContent = `거래 ${rounds.length}건 (매수 ${n('매수')} · 매도 ${n('매도')})${cash.length ? ` · 입출금·배당 ${cash.length}건` : ''}`;
+  renderFlow(trades.filter(hit));
   $('fill-list').innerHTML = (lost.length ? `<p class="banner">산 기록이 없는 매도 ${lost.length}건은 손익에서 뺐습니다: ${lost.map((f) => `${esc(f.d)} ${esc(f.name)} ${f.qty}주`).join(', ')}</p>` : '')
-    + (days.map((d) => {
-      const fs2 = items.filter((f) => f.d === d).sort((a, b) => (b.t + b.id).localeCompare(a.t + a.id));
-      const cs = cash.filter((c) => c.d === d);
-      const dd = demoDays.find((x) => x.d === d);
-      return `<div><div class="day-h"><span>${dayName(d)}</span><span>${fs2.length + cs.length}건</span>${dd ? `<span style="flex-basis:100%">${esc(demoDay(dd))}</span>` : ''}</div>
-        <div class="card">${fs2.map((f) => fillRow(f, ridOf.get(f.id))).join('')}${cs.map(cashRow).join('')}${fs2.length + cs.length ? '' : '<div class="quiet">체결 없음</div>'}</div></div>`;
-    }).join('') || `<div class="card empty">${allFills().length ? '조건에 맞는 기록이 없습니다.' : '아직 기록이 없습니다. 위의 ‘+ 직접 적기’로 첫 체결을 넣어 보세요. 처음이라면 ‘사용법’을 먼저 보세요.'}</div>`);
+    + (rows.length ? `<div class="card">${tableHead(['산 날', '종목', '주', '매수가', '매도가', '손익'])}${rows.map((x) => (x.r ? roundRow(x.r) : cashRow(x.c))).join('')}</div>`
+      : `<div class="card empty">${allFills().length ? '조건에 맞는 기록이 없습니다.' : '아직 기록이 없습니다. 위의 ‘+ 직접 적기’로 첫 체결을 넣어 보세요. 처음이라면 ‘사용법’을 먼저 보세요.'}</div>`);
 }
 
+// 위: 누적 실현손익 선 · 아래: 날짜별 실현손익 막대. 가로축(날짜)은 함께 쓰고 세로축은 따로 둔다.
+let FLOW = null;
+function renderFlow(tr) {
+  const el = $('flow');
+  const { unit, rows } = flow(tr);
+  el.hidden = !rows.length;
+  FLOW = null;
+  if (!rows.length) return;
+  const s = summary(tr);
+  const man = (v) => (Math.abs(v) < 1e4 ? won(v) : `${(Math.round(v / 1e3) / 10).toLocaleString('ko-KR')}만`).replace('-', '−');
+  const lab = (k) => (unit === 'month' ? `${k.slice(2, 4)}/${k.slice(5)}` : k.slice(5).replace('-', '/'));
+  const full = (k) => (unit === 'month' ? `${k.slice(0, 4)}년 ${+k.slice(5)}월` : unit === 'week' ? `${dayName(k)}부터 한 주` : dayName(k));
+  const [W, L, R0, T, H1, GAP, H2, B] = [360, 50, 8, 10, 110, 44, 78, 22];
+  const slot = (W - L - R0) / rows.length;
+  const X = (i) => L + slot * (i + 0.5);
+  const scale = (vals, top, h) => {
+    const hi = Math.max(0, ...vals);
+    const lo = Math.min(0, ...vals);
+    const f = (v) => top + ((hi - v) / (hi - lo || 1)) * h;
+    return { f, hi, lo };
+  };
+  const a = scale(rows.map((r) => r.sum), T, H1);
+  const t2 = T + H1 + GAP;
+  const b = scale(rows.map((r) => r.pnl), t2, H2);
+  const axis = (x) => [...new Set([x.hi, 0, x.lo])].map((v) => ({ v, y: x.f(v) })).filter((m, i, all) => m.v === 0 || Math.abs(m.y - x.f(0)) > 12)
+    .map((m) => `<line x1="${L}" x2="${W - R0}" y1="${m.y}" y2="${m.y}" stroke="var(--line)"/><text x="${L - 6}" y="${m.y + 4}" text-anchor="end" font-size="11" fill="var(--sub)">${m.v ? man(m.v) : '0'}</text>`).join('');
+  const bw = Math.max(1, Math.min(24, slot - 2));
+  const bar = (r, i) => {
+    const [y, z] = [b.f(r.pnl), b.f(0)];
+    const h = Math.max(1, Math.abs(z - y));
+    const rr = Math.min(4, bw / 2, h);
+    const x = X(i) - bw / 2;
+    const d = r.pnl >= 0 ? `M${x} ${z}v${-(h - rr)}q0 ${-rr} ${rr} ${-rr}h${bw - 2 * rr}q${rr} 0 ${rr} ${rr}v${h - rr}z` : `M${x} ${z}v${h - rr}q0 ${rr} ${rr} ${rr}h${bw - 2 * rr}q${rr} 0 ${rr} ${-rr}v${-(h - rr)}z`;
+    return `<path d="${d}" fill="${r.pnl >= 0 ? 'var(--up-mark)' : 'var(--down-mark)'}"/>`;
+  };
+  const line = rows.map((r, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)} ${a.f(r.sum).toFixed(1)}`).join('');
+  const marks = [...new Set([0, Math.floor((rows.length - 1) / 2), rows.length - 1])];
+  const end = rows.length - 1;
+  const H = t2 + H2 + B;
+  const name = { day: '날짜별', week: '주별', month: '월별' }[unit];
+  el.innerHTML = `<div class="k">누적 실현손익</div><div class="v"><span class="${cls(Math.round(s.pnl))}">${sgn(s.pnl)}원</span><small>매도 ${s.n}건 · ${s.win}승 ${s.loss}패</small></div>
+    <svg viewBox="0 0 ${W} ${H}" role="img" tabindex="0" aria-label="누적 실현손익과 ${name} 실현손익. 누적 ${sgn(s.pnl)}원. 아래 표로 보기에 같은 값이 있습니다.">
+      ${axis(a)}<path d="${line}L${X(end)} ${a.f(0)}L${X(0)} ${a.f(0)}Z" fill="var(--accent)" opacity=".1"/><path d="${line}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+      <circle cx="${X(end)}" cy="${a.f(rows[end].sum)}" r="4" fill="var(--accent)" stroke="var(--surface)" stroke-width="2"/>
+      <text x="0" y="${t2 - 16}" font-size="11" fill="var(--sub)">${name} 실현손익</text>${axis(b)}${rows.map(bar).join('')}
+      ${marks.map((i) => `<text x="${X(i)}" y="${H - 5}" text-anchor="${rows.length > 2 && i === 0 ? 'start' : rows.length > 2 && i === end ? 'end' : 'middle'}" font-size="11" fill="var(--sub)">${lab(rows[i].k)}</text>`).join('')}
+      <line data-x y1="${T}" y2="${t2 + H2}" stroke="var(--sub)" stroke-dasharray="3 3" hidden/><circle data-dot r="4.5" fill="var(--accent)" stroke="var(--surface)" stroke-width="2" hidden/></svg>
+    <div class="tip" hidden></div>
+    <details><summary>표로 보기</summary><div class="tbl"><table><thead><tr><th>${{ day: '날짜', week: '주', month: '달' }[unit]}</th><th>매도</th><th>실현손익</th><th>누적</th></tr></thead><tbody>${[...rows].reverse().map((r) => `<tr><td>${esc(full(r.k))}</td><td>${r.n}건</td><td class="${cls(Math.round(r.pnl))}">${sgn(r.pnl)}</td><td>${sgn(r.sum)}</td></tr>`).join('')}</tbody></table></div></details>`;
+  FLOW = { rows, X, y: (r) => a.f(r.sum), full, W, L, slot, at: -1 };
+}
+function flowPoint(i) {
+  const el = $('flow');
+  const [x, dot, tip] = ['[data-x]', '[data-dot]', '.tip'].map((q) => el.querySelector(q));
+  if (!FLOW || !x) return;
+  const on = i >= 0 && i < FLOW.rows.length;
+  for (const m of [x, dot]) m.toggleAttribute('hidden', !on);
+  tip.hidden = !on;
+  FLOW.at = on ? i : -1;
+  if (!on) return;
+  const r = FLOW.rows[i];
+  x.setAttribute('x1', FLOW.X(i));
+  x.setAttribute('x2', FLOW.X(i));
+  dot.setAttribute('cx', FLOW.X(i));
+  dot.setAttribute('cy', FLOW.y(r));
+  tip.innerHTML = `<b>${esc(FLOW.full(r.k))}</b><span class="${cls(Math.round(r.pnl))}">${sgn(r.pnl)}원</span> · ${r.n}건 ${r.win}승 ${r.loss}패<br>누적 ${sgn(r.sum)}원`;
+  const box = el.querySelector('svg').getBoundingClientRect();
+  const host = el.getBoundingClientRect();
+  const px = box.left - host.left + (FLOW.X(i) / FLOW.W) * box.width;
+  tip.style.left = `${Math.max(6, Math.min(px - tip.offsetWidth / 2, host.width - tip.offsetWidth - 6))}px`;
+  tip.style.top = `${box.top - host.top - tip.offsetHeight - 2}px`;
+}
+function flowAt(e) {
+  const svg = e.target.closest?.('#flow svg');
+  if (!svg || !FLOW) return -1;
+  const b = svg.getBoundingClientRect();
+  return Math.max(0, Math.min(FLOW.rows.length - 1, Math.floor((((e.clientX - b.left) / b.width) * FLOW.W - FLOW.L) / FLOW.slot)));
+}
+$('flow').addEventListener('pointermove', (e) => flowPoint(flowAt(e)));
+$('flow').addEventListener('pointerdown', (e) => flowPoint(flowAt(e)));
+$('flow').addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') flowPoint(-1); });
+$('flow').addEventListener('focusout', () => flowPoint(-1));
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#flow svg')) flowPoint(-1); });
+$('flow').addEventListener('keydown', (e) => {
+  if (!FLOW || !e.target.matches('svg') || !['ArrowLeft', 'ArrowRight', 'Escape'].includes(e.key)) return;
+  e.preventDefault();
+  const last = FLOW.rows.length - 1;
+  flowPoint(e.key === 'Escape' ? -1 : FLOW.at < 0 ? last : Math.max(0, Math.min(last, FLOW.at + (e.key === 'ArrowRight' ? 1 : -1))));
+});
+
 // ---------- 보유 ----------
+const priceKey = (p) => `${p.broker === '예시' ? '예시' : '내것'}|${p.code || p.name}`;
 function renderHoldings() {
-  const pos = book().pos.sort((a, b) => b.cost - a.cost);
-  const inv = pos.reduce((a, p) => a + p.cost, 0);
-  const today = Date.now();
-  $('hold-tiles').innerHTML = `<div class="card tile"><div class="k">투자금</div><div class="v">${won(inv)}원</div></div><div class="card tile"><div class="k">보유 종목</div><div class="v">${pos.length}개</div></div>`;
-  $('hold-list').innerHTML = pos.map((p) => `<div class="item"><div style="flex:1"><div class="r-name">${esc(p.name)} ${p.review ? chip('확인 필요') : ''}</div>
-    <div class="r-sub"><span>${esc(acctKey(p))}</span><span>${won(p.qty)}주</span><span>평단 ${won(p.cost / p.qty)}원</span><span>보유 ${Math.floor((today - Date.parse(`${p.first}T00:00:00`)) / 864e5)}일</span></div>
-    <div class="bar" aria-hidden="true"><span style="width:${((p.cost / inv) * 100).toFixed(1)}%"></span></div></div><div class="r-amt">${won(p.cost)}원</div></div>`).join('')
-    || '<div class="empty">보유 종목이 없습니다.</div>';
+  const [acct, tag] = [$('h-acct').value, $('h-tag').value];
+  const pos = book().pos.map((p) => {
+    const now = store.prices()[priceKey(p)];
+    return { ...p, now, tags: noteOf(p.rid).tags, val: now ? now.px * p.qty : p.cost };
+  }).filter((p) => (!acct || acctKey(p) === acct) && (!tag || p.tags.includes(tag))).sort((a, b) => b.val - a.val);
+  const sum = (v, k) => v.reduce((a, p) => a + p[k], 0);
+  const [inv, val] = [sum(pos, 'cost'), sum(pos, 'val')];
+  const priced = pos.filter((p) => p.now);
+  const gain = sum(priced, 'val') - sum(priced, 'cost');
+  const tile = (k, v, sub) => `<div class="card tile"><div class="k">${k}</div><div class="v">${v}<small>${sub}</small></div></div>`;
+  $('hold-tiles').innerHTML = tile('투자금', `${won(inv)}원`, `${pos.length}종목`)
+    + tile('평가손익', priced.length ? `<span class="${cls(Math.round(gain))}">${sgn(gain)}원</span>` : '—', priced.length ? `${pct(gain / sum(priced, 'cost'), 2)}${priced.length < pos.length ? ` · 현재가 적은 ${priced.length}종목만` : ''}` : '현재가를 적으면 나옵니다');
+  $('hold-list').innerHTML = (pos.length ? tableHead(['종목', '주', '평단', '현재가', '평가손익']).replace('tb th', 'tb th hold').replace('columnheader">주', 'columnheader" class="n">주') : '') + pos.map((p) => {
+    const g = p.val - p.cost;
+    return `<details class="row"><summary class="tb hold"><span class="r-name">${esc(p.name)}</span><span class="n">${won(p.qty)}</span><span class="n">${money(p.cost / p.qty)}</span><span class="n">${p.now ? money(p.now.px) : '—'}</span>
+      <span class="n ${p.now ? cls(Math.round(g)) : ''}">${p.now ? `<b>${sgn(g)}</b><small>${pct(g / p.cost)}</small>` : '—'}</span>
+      <span class="r-sub sub"><span>${esc(acctKey(p))}</span><span>${won(p.val)}원</span><span>비중 ${((p.val / val) * 100).toFixed(1)}%</span><span>${Math.max(0, Math.round((Date.parse(localDay()) - Date.parse(p.first)) / 864e5))}일</span>${p.broker === '예시' ? '<span class="chip wait">예시</span>' : ''}${p.review ? chip('확인 필요') : ''}${p.tags.map((t) => `<span class="chip">#${esc(t)}</span>`).join('')}</span></summary>
+      <div class="detail"><dl><dt>투자금</dt><dd>${won(p.cost)}원</dd><dt>비중</dt><dd>${((p.val / val) * 100).toFixed(1)}%</dd><dt>처음 산 날</dt><dd>${dayName(p.first)}</dd>${p.now ? `<dt>현재가</dt><dd>${won(p.now.px)}원 (${esc(p.now.d)}에 적음)</dd>` : ''}</dl>
+      <label>현재가(원) · 비우면 지웁니다<input data-price="${esc(priceKey(p))}" inputmode="decimal" value="${p.now ? p.now.px : ''}"></label>${editor(p.rid)}</div></details>`;
+  }).join('');
+  if (!pos.length) $('hold-list').innerHTML = `<div class="empty">${acct || tag ? '조건에 맞는 종목이 없습니다.' : '보유 종목이 없습니다.'}</div>`;
+  const m = new Map();
+  for (const p of pos) for (const t of p.tags.length ? p.tags : ['태그 없음']) m.set(t, [...(m.get(t) || []), p]);
+  $('hold-tags').innerHTML = m.size ? `<h2>전략별 보유</h2><div class="card tbl"><table><thead><tr><th>전략</th><th>종목</th><th>투자금</th><th>비중</th><th>평가손익</th></tr></thead><tbody>${[...m].sort((a, b) => sum(b[1], 'val') - sum(a[1], 'val')).map(([t, v]) => {
+    const q = v.filter((p) => p.now);
+    const g = sum(q, 'val') - sum(q, 'cost');
+    return `<tr><td>${esc(t)}</td><td>${v.length}</td><td>${won(sum(v, 'cost'))}</td><td>${((sum(v, 'val') / val) * 100).toFixed(1)}%</td><td class="${cls(Math.round(g))}">${q.length ? sgn(g) : '—'}</td></tr>`;
+  }).join('')}</tbody></table></div>` : '';
 }
 
 // ---------- 결과 ----------
 function tradeRow(t) {
-  return `<details class="row"><summary><span class="side s">매도</span><div><div class="r-name">${esc(t.name)}</div>
-    <div class="r-sub"><span>${esc(t.d.slice(5))}</span><span>${esc(acctKey(t))}</span><span>보유 ${t.days}일</span>${t.reason ? `<span class="chip ${t.reason === '전날 잔고' ? 'warn' : ''}">${esc(t.reason)}</span>` : ''}${t.status !== '확정' ? chip(t.status) : ''}${tagChips(noteOf(t.rid))}</div></div>
-    <div class="r-amt ${cls(t.pnl)}">${sgn(t.pnl)}원<small>${pct(t.ret)}</small></div></summary>
-    <div class="detail"><dl><dt>수량</dt><dd>${won(t.qty)}주</dd><dt>평균단가</dt><dd>${won(t.avg)}원</dd><dt>매도가</dt><dd>${won(t.px)}원</dd>
+  return `<details class="row"><summary class="tb"><span><b>${esc(shortDay(t.d))}</b></span><span class="r-name">${esc(t.name)}</span><span class="n">${won(t.qty)}</span><span class="n">${money(t.avg)}</span><span class="n">${money(t.px)}</span>
+    <span class="n ${cls(Math.round(t.pnl))}"><b>${sgn(t.pnl)}</b><small>${pct(t.ret)}</small></span>
+    <span class="r-sub sub"><span>${esc(acctKey(t))}</span><span>보유 ${t.days}일</span>${t.src === '예시' ? '<span class="chip wait">예시</span>' : ''}${t.reason ? `<span class="chip ${t.reason === '전날 잔고' ? 'warn' : ''}">${esc(t.reason)}</span>` : ''}${t.status !== '확정' ? chip(t.status) : ''}${tagChips(noteOf(t.rid))}</span></summary>
+    <div class="detail"><dl><dt>판 날</dt><dd>${dayName(t.d)} ${esc(t.t.slice(0, 5))}</dd><dt>산 금액</dt><dd>${won(t.basis)}원</dd><dt>판 금액</dt><dd>${won(t.px * t.qty)}원</dd>
     <dt>비용 전</dt><dd>${sgn(t.gross)}원</dd><dt>수수료·세금</dt><dd>${won(t.cost)}원 (매수 수수료 포함)</dd>${demoInfo(t.rid)}</dl>${editor(t.rid)}</div></details>`;
 }
-function renderTrades() {
-  const all = book().trades;
-  const re = $('t-reason').value;
-  const w = $('t-win').value;
-  const list = all.filter((t) => (!re || t.reason === re) && (!w || (w === 'w') === (t.pnl > 0))).reverse();
-  const days = [...new Set(list.map((t) => t.d))];
-  $('trade-list').innerHTML = days.map((d) => {
-    const x = list.filter((t) => t.d === d);
-    const s = summary(x);
-    return `<div><div class="day-h"><span>${dayName(d)} · ${s.n}건 ${s.win}승 ${s.loss}패</span><b class="${cls(s.pnl)}">${sgn(s.pnl)}원</b></div><div class="card">${x.map(tradeRow).join('')}</div></div>`;
-  }).join('') || '<div class="card empty">조건에 맞는 결과가 없습니다.</div>';
+// 결과 탭의 요약과 목록은 같은 조건으로 거른 같은 거래를 쓴다
+function picked() {
+  const [acct, re, w] = ['t-acct', 't-reason', 't-win'].map((id) => $(id).value);
+  const range = periodRange($('t-period').value, localDay(), $('t-from').value, $('t-to').value);
+  return { acct, range, narrowed: Boolean(re || w), tr: book().trades.filter((t) => inPeriod(t.d, range) && (!acct || acctKey(t) === acct) && (!re || t.reason === re) && (!w || (w === 'w') === (t.pnl > 0))) };
+}
+function renderResult() {
+  const p = picked();
+  renderStats(p);
+  const [a, b] = p.range;
+  const dot = (d) => d.replaceAll('-', '.');
+  $('t-range').hidden = $('t-period').value !== 'custom';
+  $('t-note').hidden = !$('t-period').value;
+  $('t-note').textContent = a || b ? `${a === b ? dot(a) : `${a ? dot(a) : '처음'} ~ ${b ? dot(b) : '지금'}`}에 판 거래 ${p.tr.length}건 · 거래한 날 ${new Set(p.tr.map((t) => t.d)).size}일` : '첫날이나 끝날을 골라 주세요. 한쪽만 골라도 됩니다.';
+  renderTrades([...p.tr].reverse());
+  $('stat-body').hidden = subView !== 'sum';
+  $('trade-box').hidden = subView !== 'list';
+  document.querySelectorAll('[data-sub]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.sub === subView)));
+}
+function renderTrades(list) {
+  $('trade-list').innerHTML = list.length ? `<div class="card">${tableHead(['판 날', '종목', '주', '매수가', '매도가', '손익'])}${list.map(tradeRow).join('')}</div>` : '<div class="card empty">보여 줄 거래가 없습니다.</div>';
 }
 
-// ---------- 성적표 ----------
+// ---------- 결과 요약 ----------
 const band = (v, cuts, unit) => {
   if (typeof v !== 'number') return '';
   const i = cuts.findIndex((c) => v < c);
@@ -176,14 +317,16 @@ function bars(rows, label, name) {
     const h = Math.max(1, Math.abs(r.pnl) * k);
     const x = slot * (i + 0.5);
     const c = r.pnl >= 0 ? 'var(--up)' : 'var(--down)';
-    return `<rect x="${x - bw / 2}" y="${r.pnl >= 0 ? zero - h : zero}" width="${bw}" height="${h}" rx="3" fill="${c}"/><text x="${x}" y="${r.pnl >= 0 ? zero - h - 6 : zero + h + 14}" text-anchor="middle" font-size="${short ? 11 : 12}" font-weight="600" fill="${c}">${short ? `${(r.pnl / 1e4).toFixed(1).replace('-', '−')}만` : sgn(r.pnl)}</text><text x="${x}" y="${H - 4}" text-anchor="middle" font-size="11" fill="var(--sub)">${label(r.k)}</text>`;
+    return `<rect x="${x - bw / 2}" y="${r.pnl >= 0 ? zero - h : zero}" width="${bw}" height="${h}" rx="3" fill="${r.pnl >= 0 ? 'var(--up-mark)' : 'var(--down-mark)'}"/><text x="${x}" y="${r.pnl >= 0 ? zero - h - 6 : zero + h + 14}" text-anchor="middle" font-size="${short ? 11 : 12}" font-weight="600" fill="${c}">${short ? `${(r.pnl / 1e4).toFixed(1).replace('-', '−')}만` : sgn(r.pnl)}</text><text x="${x}" y="${H - 4}" text-anchor="middle" font-size="11" fill="var(--sub)">${label(r.k)}</text>`;
   }).join('')}</svg>`;
 }
-function curve() {
+function curve(range) {
   const run = (k) => {
     const t = buildBook(DEMO.fills, FEE[k]).trades;
-    const days = groupBy(t, (x) => x.d);
-    return { days, eq: days.reduce((o, x) => [...o, o.at(-1) + x.pnl], [DEMO.start]), mdd: drawdown(DEMO.start, days.map((x) => x.pnl)).mdd };
+    const days = groupBy(t.filter((x) => inPeriod(x.d, range)), (x) => x.d);
+    // 기간을 정하면 그 첫날 직전의 계좌 금액에서 시작한다
+    const start = DEMO.start + t.filter((x) => range[0] && x.d < range[0]).reduce((s, x) => s + x.pnl, 0);
+    return { days, start, eq: days.reduce((o, x) => [...o, o.at(-1) + x.pnl], [start]), mdd: drawdown(start, days.map((x) => x.pnl)).mdd };
   };
   const [a, b] = [run('mock'), run('real')];
   if (!a.days.length) return '';
@@ -198,23 +341,21 @@ function curve() {
   let g = '';
   for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end" font-size="11" fill="var(--sub)">${man(v)}</text>`;
   const marks = [...new Set([1, Math.ceil(a.days.length / 2), a.days.length])].map((i) => `<text x="${X(i)}" y="${H - 6}" text-anchor="middle" font-size="11" fill="var(--sub)">${a.days[i - 1].k.slice(5).replace('-', '/')}</text>`).join('');
-  return `<h2>데모 계좌 흐름</h2><div class="card chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="데모 계좌 ${man(DEMO.start)}에서 모의 수수료 ${man(a.eq.at(-1))}, 실거래 수수료 ${man(b.eq.at(-1))}">${g}${marks}
+  return `<h2>데모 계좌 흐름</h2><div class="card chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="데모 계좌 ${man(a.start)}에서 모의 수수료 ${man(a.eq.at(-1))}, 실거래 수수료 ${man(b.eq.at(-1))}">${g}${marks}
     <path d="${path(b.eq)}" fill="none" stroke="var(--ok)" stroke-width="2"/><path d="${path(a.eq)}" fill="none" stroke="var(--down)" stroke-width="2"/>
     <text x="${W - R + 5}" y="${Y(b.eq.at(-1)) + 4}" font-size="12" font-weight="600" fill="var(--ok)">${man(b.eq.at(-1))}</text><text x="${W - R + 5}" y="${Y(a.eq.at(-1)) + 4}" font-size="12" font-weight="600" fill="var(--down)">${man(a.eq.at(-1))}</text></svg>
     <div class="legend"><span><i style="background:var(--down)"></i>모의 수수료(각 0.35%) · 낙폭 ${pct(a.mdd)}</span><span><i style="background:var(--ok)"></i>실거래 수수료(각 0.015%) · 낙폭 ${pct(b.mdd)}</span></div></div>`;
 }
-function renderStats() {
-  const sa = $('s-acct').value;
-  const tr = book().trades.filter((t) => !sa || acctKey(t) === sa);
+function renderStats({ acct: sa, narrowed, tr, range }) {
   const s = summary(tr);
-  const div = store.cash().filter((c) => c.kind === '배당' && (!sa || acctKey(c) === sa)).reduce((a, c) => a + c.amt, 0);
+  const div = allCash().filter((c) => c.kind === '배당' && inPeriod(c.d, range) && (!sa || acctKey(c) === sa)).reduce((a, c) => a + c.amt, 0);
   const tile = (k, v, sub) => `<div class="card tile"><div class="k">${k}</div><div class="v">${v}<small>${sub}</small></div></div>`;
   $('stat-tiles').innerHTML = tile('실현손익', `<span class="${cls(s.pnl)}">${sgn(s.pnl)}</span>`, `수수료·세금 ${won(s.cost)}원 포함`)
     + tile('승률', `${s.n ? Math.round((s.win / s.n) * 100) : 0}%`, `${s.win}승 ${s.loss}패`)
     + tile('평균 이익 / 손실', `<span class="up">${sgn(s.avgWin)}</span> / <span class="down">${sgn(s.avgLoss)}</span>`, `건당 ${pct(s.ret, 2)}`)
-    + tile('손익비', s.avgLoss && s.avgWin ? (s.avgWin / -s.avgLoss).toFixed(2) : '—', `배당 ${won(div)}원`);
+    + tile('손익비', s.avgLoss && s.avgWin ? (s.avgWin / -s.avgLoss).toFixed(2) : '—', narrowed ? '거른 거래만' : `배당 ${won(div)}원`);
   if (!tr.length) {
-    $('stat-body').innerHTML = '<div class="card empty">아직 판 기록이 없습니다.</div>';
+    $('stat-body').innerHTML = `<div class="card empty">${sa || narrowed || range[0] || range[1] ? '조건에 맞는 거래가 없습니다.' : '아직 판 기록이 없습니다.'}</div>`;
     return;
   }
   const demo = tr.filter(isDemo);
@@ -227,11 +368,11 @@ function renderStats() {
   const days = groupBy(tr, (t) => t.d).sort(asc).slice(-12);
   const names = groupBy(tr, (t) => t.name).sort((a, b) => b.pnl - a.pnl);
   $('stat-body').innerHTML = [
-    demo.length ? `<div>${curve()}</div>` : '',
+    demo.length && !narrowed ? `<div>${curve(range)}</div>` : '',
     `<div><h2>월별 실현손익</h2><div class="card chart">${bars(groupBy(tr, (t) => t.d.slice(0, 7)).sort(asc), (k) => `${+k.slice(5)}월`, '월별 실현손익')}</div></div>`,
     `<div><h2>날짜별 실현손익${days.length === 12 ? ' (최근 12일)' : ''}</h2><div class="card chart">${bars(days, (k) => k.slice(5).replace('-', '/'), '날짜별 실현손익')}</div></div>`,
     table('전략 태그별', groupBy(tr, (t) => (noteOf(t.rid).tags.length ? noteOf(t.rid).tags : ['태그 없음'])).sort((a, b) => b.pnl - a.pnl), '전략'),
-    table('증권사별', groupBy(tr, acctKey), '증권사'),
+    table('증권사·계좌별', groupBy(tr, acctKey), '계좌'),
     table('실수 태그', groupBy(tr, (t) => noteOf(t.rid).mistakes), '실수'),
     ...store.set().fields.filter((x) => x.type === 'select').map((x) => table(esc(x.name), byField(tr, noteOf, x.id), '값')),
     ...store.set().fields.filter((x) => x.type === 'number').map((x) => {
@@ -253,10 +394,11 @@ function renderInbox() {
   const c = { 반영: 'ok', 배당: 'ok', '확인 필요': 'warn' };
   $('inbox-list').innerHTML = store.inbox().map((x) => `<div class="try row-line"><div class="day-h"><span>${esc(x.t)}</span><span class="chip ${c[x.res] || ''}">${esc(x.res)}</span></div><div class="raw">${esc(x.line)}</div><div class="r-sub">${esc(x.why)}</div></div>`).join('') || '<div class="empty">아직 받은 알림이 없습니다.</div>';
   $('alert-box').hidden = !DEMO.made;
+  $('demo-days').innerHTML = [...DEMO.days].reverse().map((x) => `<div class="item"><div>${dayName(x.d)}<div class="r-sub">${esc(demoDay(x))}</div></div></div>`).join('');
   $('alert-list').innerHTML = [...DEMO.alerts].reverse().map((a) => `<div class="item"><div>${esc(a.txt)}<div class="r-sub">${esc(a.t)}</div></div></div>`).join('') || '<div class="empty">경고가 없습니다.</div>';
 }
 $('note-add').addEventListener('click', () => {
-  const r = fromNotes($('note-text').value, { codes: codeMap(), acct: $('note-acct').value, existing: allFills() });
+  const r = fromNotes($('note-text').value, { codes: codeMap(), acct: $('note-acct').value, existing: myFills() });
   if (!r.log.length) {
     $('note-out').textContent = '붙여넣은 문구가 없습니다.';
     return;
@@ -273,7 +415,7 @@ $('csv-file').addEventListener('change', async (e) => {
   const buf = await file.arrayBuffer();
   let text = new TextDecoder('utf-8').decode(buf);
   if (text.includes('�')) text = new TextDecoder('euc-kr').decode(buf);
-  const r = fromCsv(text, allFills());
+  const r = fromCsv(text, myFills());
   store.add(r);
   $('csv-out').textContent = `확정 ${r.fills.length}건(잠정에서 바뀐 것 ${r.replace.length}건) · 이미 있던 체결 ${r.dup}건${r.bad.length ? ` · 읽지 못한 줄 ${r.bad.length}개(${r.bad.slice(0, 5).join(', ')}번째)` : ''}`;
   e.target.value = '';
@@ -367,11 +509,44 @@ document.addEventListener('change', (e) => {
   showBanner();
 });
 
+$('sample-hide').addEventListener('click', () => {
+  store.hideSample(!store.sampleHidden());
+  renderAll();
+});
+$('sample-del').addEventListener('click', (e) => {
+  const b = e.currentTarget;
+  if (!b.dataset.sure) {
+    b.dataset.sure = '1';
+    b.textContent = '정말 지우기';
+    return;
+  }
+  delete b.dataset.sure;
+  b.textContent = '예시 지우기';
+  store.removeSample();
+  renderAll();
+});
+document.addEventListener('change', (e) => {
+  if (!e.target.matches('[data-price]')) return;
+  const px = toN(e.target.value);
+  if (e.target.value.trim() && !(px > 0)) {
+    e.target.value = '';
+    e.target.placeholder = '숫자로 적어 주세요';
+    return;
+  }
+  store.setPrice(e.target.dataset.price, px, localDay());
+  renderHoldings();
+  showBanner();
+});
+
 // ---------- 틀 ----------
 function showBanner(text = '') {
-  const t = text || loadError || (store.ok() ? (extra.hasSample() ? '지금 보이는 것은 예시 기록입니다. ‘사용법’의 ‘내 기록 시작하기’를 누르면 예시만 지웁니다.' : '') : '이 기기에 저장하지 못했습니다. 백업을 받아 두고 저장 공간과 사생활 보호 모드를 확인해 주세요.');
+  const t = text || loadError || (store.ok() ? '' : '이 기기에 저장하지 못했습니다. 백업을 받아 두고 저장 공간과 사생활 보호 모드를 확인해 주세요.');
   $('banner').hidden = !t;
   $('banner').textContent = t;
+  const has = extra.hasSample();
+  $('sample-bar').hidden = !has;
+  $('sample-text').textContent = store.sampleHidden() ? '예시 기록을 숨겼습니다. 지금은 내 기록만 셉니다.' : '지어낸 예시 기록이 함께 보입니다. 합계에도 들어갑니다.';
+  $('sample-hide').textContent = store.sampleHidden() ? '예시 보기' : '예시 숨기기';
 }
 function fillSelects() {
   const set = (id, first, vals) => {
@@ -383,41 +558,41 @@ function fillSelects() {
   const f = allFills();
   set('f-broker', '증권사 전체', f.map((x) => x.broker));
   set('f-acct', '계좌 전체', f.map((x) => x.acct));
-  set('s-acct', '계좌 전체', f.map(acctKey));
+  set('t-acct', '계좌 전체', f.map(acctKey));
   set('r-acct', '계좌 전체', f.map(acctKey));
+  const held = book().pos;
+  set('h-acct', '계좌 전체', held.map(acctKey));
+  set('h-tag', '전략 전체', held.flatMap((p) => noteOf(p.rid).tags));
   set('t-reason', '매도 전체', book().trades.map((t) => t.reason));
   $('names').innerHTML = [...new Set(f.map((x) => x.name))].map((x) => `<option value="${esc(x)}"></option>`).join('');
 }
 function renderAll() {
   fillSelects();
-  document.querySelectorAll('[data-cost]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.cost === costKey));
   renderFills();
   renderHoldings();
-  renderTrades();
-  renderStats();
+  renderResult();
   renderInbox();
   extra.check();
   extra.renderSignals();
   extra.renderCustom();
-  document.querySelectorAll('.seg').forEach((x) => { x.hidden = !DEMO.made; });
   showBanner();
 }
 function show() {
-  const h = location.hash.slice(1);
+  const h = location.hash.slice(1) === 'stats' ? 'trades' : location.hash.slice(1); // 옛 성적표 주소
   const v = VIEWS.includes(h) ? h : allFills().length || store.started() ? 'fills' : 'guide';
   VIEWS.forEach((x) => { $(`v-${x}`).hidden = x !== v; });
   document.querySelectorAll('a[data-view]').forEach((a) => (a.dataset.view === v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
   renderAll();
   window.scrollTo(0, 0);
 }
-document.querySelectorAll('[data-cost]').forEach((b) => b.addEventListener('click', () => {
-  costKey = b.dataset.cost;
-  renderAll();
-}));
-['f-broker', 'f-acct', 'f-status'].forEach((id) => $(id).addEventListener('change', renderFills));
+['f-period', 'f-from', 'f-to', 'f-broker', 'f-acct', 'f-status'].forEach((id) => $(id).addEventListener('change', renderFills));
 $('f-q').addEventListener('input', renderFills);
-['t-reason', 't-win'].forEach((id) => $(id).addEventListener('change', renderTrades));
-$('s-acct').addEventListener('change', renderStats);
+['h-acct', 'h-tag'].forEach((id) => $(id).addEventListener('change', renderHoldings));
+['t-period', 't-from', 't-to', 't-acct', 't-reason', 't-win'].forEach((id) => $(id).addEventListener('change', renderResult));
+document.querySelectorAll('[data-sub]').forEach((b) => b.addEventListener('click', () => {
+  subView = b.dataset.sub;
+  renderResult();
+}));
 
 async function loadDemo() {
   const inline = $('demo-data');
@@ -435,5 +610,7 @@ if (PERSONAL) try {
 }
 $('stamp').textContent = DEMO.made ? `데모 ${DEMO.made.slice(5)} 기준` : '';
 $('stamp').hidden = !DEMO.made;
+// 내 판에는 예시(ETF·전략·보유)를 처음 한 번 넣어 둔다. 지우면 다시 넣지 않는다.
+if (PERSONAL && !store.sampleSeen()) store.addSample(sampleData(localDay()));
 window.addEventListener('hashchange', show);
 show();

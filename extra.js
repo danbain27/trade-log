@@ -17,7 +17,7 @@ export function setupExtra({ $, esc, won, store, localDay, toN, allFills, codeMa
     const bad = !(qty > 0) ? '수량에 숫자를 적어 주세요.' : !(px > 0) ? '체결가에 숫자를 적어 주세요.'
       : (val('a-fee') && !(fee >= 0)) || (val('a-tax') && !(tax >= 0)) ? '수수료와 세금은 숫자로 적어 주세요.'
         : !val('a-name') || !val('a-broker') || !val('a-acct') ? '종목명·증권사·계좌를 적어 주세요.'
-          : val('a-acct') === '모의' ? '계좌 이름 ‘모의’는 쓸 수 없습니다.' : val('a-d') > localDay() ? '앞날의 체결은 적을 수 없습니다.' : '';
+          : val('a-acct') === '모의' || val('a-broker') === '예시' ? '계좌 ‘모의’와 증권사 ‘예시’는 쓸 수 없습니다.' : val('a-d') > localDay() ? '앞날의 체결은 적을 수 없습니다.' : '';
     if (bad) {
       $('add-out').textContent = bad;
       return;
@@ -35,11 +35,13 @@ export function setupExtra({ $, esc, won, store, localDay, toN, allFills, codeMa
 
   // ---------- 신호 ----------
   let now = [];
-  const ctx = () => ({ fills: allFills(), book: buildNow, note: noteOf });
+  // 내 기록이 하나라도 있으면 예시는 신호에서 뺀다
+  const onlySample = () => !allFills().some((f) => f.src !== '예시');
+  const ctx = () => ({ fills: onlySample() ? allFills() : allFills().filter((f) => f.src !== '예시'), book: buildNow, note: noteOf });
   function check() {
     now = evaluate(store.set().rules, { ...ctx(), today: localDay() });
     const t = new Date();
-    const fresh = store.fire(now, `${localDay(t).slice(5)} ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`);
+    const fresh = store.fire(now, `${localDay(t).slice(5)} ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`, onlySample());
     $('sig-dot').hidden = !now.length;
     notify(fresh.slice(0, 3));
   }
@@ -88,7 +90,7 @@ export function setupExtra({ $, esc, won, store, localDay, toN, allFills, codeMa
       return;
     }
     const hits = rehearse(r, ctx());
-    $('r-out').innerHTML = `체결이 있던 ${new Set(allFills().map((f) => f.d)).size}일 가운데 ${hits.length}번 울렸습니다.${hits.slice(-8).reverse().map((h) => `<br>${esc(h.d)} ${esc(h.text)}`).join('')}${hits.length > 8 ? '<br>(최근 8번만 보입니다)' : ''}`;
+    $('r-out').innerHTML = `체결이 있던 ${new Set(ctx().fills.map((f) => f.d)).size}일 가운데 ${hits.length}번 울렸습니다.${hits.slice(-8).reverse().map((h) => `<br>${esc(h.d)} ${esc(h.text)}`).join('')}${hits.length > 8 ? '<br>(최근 8번만 보입니다)' : ''}`;
   });
   $('sig-push').addEventListener('click', async () => {
     let res = 'no';
@@ -153,19 +155,16 @@ export function setupExtra({ $, esc, won, store, localDay, toN, allFills, codeMa
   $('g-start').addEventListener('click', () => {
     store.start();
     if (hasSample()) store.removeSample();
+    $('g-out').textContent = '';
     if (location.hash === '#fills') refresh();
     else location.hash = '#fills';
   });
   $('g-sample').addEventListener('click', () => {
-    if (allFills().length) {
-      $('g-out').textContent = hasSample() ? '이미 예시가 들어 있습니다. ‘내 기록 시작하기’를 누르면 예시만 지웁니다.' : '이미 내 기록이 있어 예시를 섞지 않았습니다.';
-      return;
-    }
-    const s = sampleData(localDay());
-    store.add(s);
-    Object.entries(s.notes).forEach(([k, v]) => store.setNote(k, v));
+    if (!hasSample()) store.addSample(sampleData(localDay()));
+    store.hideSample(false);
     store.start();
-    location.hash = '#fills';
+    if (location.hash === '#fills') refresh();
+    else location.hash = '#fills';
   });
 
   // ---------- 설치 ----------
