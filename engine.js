@@ -1,7 +1,11 @@
 // 체결 목록 -> 보유(이동평균) · 결과(매도마다 한 줄) · 성적. 화면과 저장소를 모르는 순수 계산.
 export const TAX = 0.002;
 export const FEE = { mock: 0.0035, real: 0.00015 }; // 모의투자 각 0.35% · 온라인 실거래 각 0.015%
-const ETF_RE = /^(KODEX|TIGER|PLUS|RISE|ACE|SOL|HANARO|KIWOOM|KOSEF|ARIRANG|KBSTAR|TIMEFOLIO|WON|1Q|FOCUS) /;
+// ETF·ETN 은 매도 세금이 없다. 운용사 이름 뒤에 빈칸이 와야 ETF 로 본다('SOL바이오'·'HK이노엔' 같은 주식과 가르려고).
+// 긴 이름은 'KODEX200' 처럼 숫자가 바로 붙어도 본다. 여기 없는 운용사의 ETF 는 세금 칸에 0 을 적으면 된다.
+const ETF_RE = /^(KODEX|TIGER|PLUS|RISE|ACE|SOL|HANARO|KIWOOM|KOSEF|ARIRANG|KBSTAR|TIMEFOLIO|TIME|KoAct|KOACT|BNK|UNICORN|TRUSTON|HK|KCGI|DAISHIN343|WON|1Q|FOCUS|마이다스|에셋플러스|파워) |^(KODEX|TIGER|HANARO|KIWOOM|KOSEF|ARIRANG|KBSTAR|TIMEFOLIO)\d/;
+const ETN_RE = /(^|[^A-Za-z])ETN([^A-Za-z]|$)/;
+export const noTax = (name) => ETF_RE.test(`${name} `) || ETN_RE.test(name);
 export const acctKey = (f) => `${f.broker} ${f.acct}`;
 const floor10 = (v) => Math.floor(v / 10 + 1e-9) * 10;
 
@@ -11,7 +15,7 @@ export function costOf(f, demoRate = FEE.mock) {
   return {
     amt,
     fee: f.fee ?? floor10(amt * rate), // 10원 미만 버림
-    tax: f.tax ?? (f.side === '매도' && !ETF_RE.test(`${f.name} `) ? Math.floor(amt * TAX + 1e-9) : 0),
+    tax: f.tax ?? (f.side === '매도' && !noTax(f.name) ? Math.floor(amt * TAX + 1e-9) : 0),
     est: f.fee === undefined || (f.side === '매도' && f.tax === undefined),
   };
 }
@@ -32,9 +36,13 @@ export const byTime = (a, b) => cmp(a.d, b.d) || cmp(clock(a), clock(b)) || a.id
 
 // demoRate: 모의 계좌에 물릴 수수료율. 실거래 계좌는 늘 실거래 수수료.
 // rid = 계좌|처음 산 날|종목. 산 것과 판 것이 같은 rid 를 나눠 가져 태그·메모를 함께 쓴다.
+// 같은 날 다 팔고 다시 사면 그 왕복만 뒤에 #2, #3 을 붙인다(겹치지 않는 rid 는 예전과 똑같다).
+// 소수 수량(0.1+0.2주 등)은 아주 작은 오차가 남으므로 그 안의 차이는 같은 수량으로 본다.
+const EPS = 1e-9;
 export function buildBook(fills, demoRate = FEE.mock) {
   const pos = new Map();
   const ridOf = new Map();
+  const used = new Set();
   const trades = [];
   const orphans = [];
   for (const f of [...fills].sort(byTime)) {
@@ -44,7 +52,11 @@ export function buildBook(fills, demoRate = FEE.mock) {
     let p = pos.get(k);
     if (f.side === '매수') {
       if (!p) {
-        p = { rid: `${acctKey(f)}|${f.d}|${code}`, broker: f.broker, acct: f.acct, code: f.code, name: f.name, first: f.d, qty: 0, cost: 0, fee: 0, review: false };
+        const base = `${acctKey(f)}|${f.d}|${code}`;
+        let rid = base;
+        for (let i = 2; used.has(rid); i++) rid = `${base}#${i}`;
+        used.add(rid);
+        p = { rid, broker: f.broker, acct: f.acct, code: f.code, name: f.name, first: f.d, qty: 0, cost: 0, fee: 0, review: false };
         pos.set(k, p);
       }
       p.qty += f.qty;
@@ -54,8 +66,9 @@ export function buildBook(fills, demoRate = FEE.mock) {
       ridOf.set(f.id, p.rid);
       continue;
     }
-    const q = Math.min(f.qty, p ? p.qty : 0);
-    if (q < f.qty) orphans.push({ ...f, qty: f.qty - q }); // 산 기록이 없는 매도
+    const have = p ? p.qty : 0;
+    const q = p && f.qty > have && f.qty - have <= EPS * Math.max(1, f.qty) ? f.qty : Math.min(f.qty, have);
+    if (f.qty - q > EPS * Math.max(1, f.qty)) orphans.push({ ...f, qty: f.qty - q }); // 산 기록이 없는 매도
     if (!q) {
       ridOf.set(f.id, `${acctKey(f)}|${f.d}|${code}`);
       continue;
@@ -71,7 +84,7 @@ export function buildBook(fills, demoRate = FEE.mock) {
     p.qty -= q;
     p.cost -= basis;
     p.fee -= feeIn;
-    if (!p.qty) pos.delete(k);
+    if (p.qty <= EPS * Math.max(1, q)) pos.delete(k);
   }
   return { pos: [...pos.values()], trades, orphans, ridOf };
 }
@@ -176,3 +189,30 @@ export function roundsOf(fills, b) {
     return { ...r, left: left.get(r.rid)?.qty || 0, trades: t, buyAvg: r.bq ? r.buy / r.bq : 0, sellAvg: r.sq ? r.sell / r.sq : 0, pnl, ret: basis ? pnl / basis : 0, cost: t.reduce((a, x) => a + x.cost, 0) };
   }).sort((a, c) => c.key.localeCompare(a.key));
 }
+
+// 바꾸기 전후의 rid(체결 id -> rid)를 견줘 태그·메모를 옮길 [옛 rid, 새 rid] 목록을 만든다.
+// pairs: 새 체결 id -> 그것이 갈아 끼운 옛 체결 id(파일이 알림의 잠정을 확정으로 바꿀 때).
+// 옛 rid 가 새 rid 하나로만 바뀌고, 바뀐 뒤 옛 rid 를 쓰는 체결이 없을 때만 옮긴다(갈라지면 그대로 둔다).
+export function ridMoves(before, after, pairs = {}) {
+  const to = new Map();
+  const still = new Set(after.values());
+  for (const [id, rid] of after) {
+    const old = before.get(id) ?? before.get(pairs[id]);
+    if (!old || old === rid || still.has(old)) continue;
+    if (!to.has(old)) to.set(old, new Set());
+    to.get(old).add(rid);
+  }
+  return [...to].filter(([, s]) => s.size === 1).map(([old, s]) => [old, [...s][0]]);
+}
+
+// 화면에 쓰는 숫자 꼴. 반올림해서 0 이 되면 부호를 떼어 '−0'·'−0.0%' 가 나오지 않게 한다.
+export const won = (n) => (Math.round(n) || 0).toLocaleString('ko-KR');
+export const sgn = (n) => `${Math.round(n) > 0 ? '+' : ''}${won(n)}`.replace('-', '−');
+const fixed = (v, k) => {
+  const r = Number(v.toFixed(k)) || 0;
+  return `${r > 0 ? '+' : ''}${r.toFixed(k)}`.replace('-', '−');
+};
+export const pct = (n, k = 1) => `${fixed(n * 100, k)}%`;
+export const pp = (v) => `${fixed(v, 2)}%`;
+// 만 원 단위(소수 한 자리). 부호는 붙이지 않고 음수만 −
+export const man1 = (v) => `${(Number((v / 1e4).toFixed(1)) || 0).toFixed(1).replace('-', '−')}만`;

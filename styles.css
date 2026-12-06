@@ -67,6 +67,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}
 th,td{padding:8px 12px;text-align:right;border-top:1px solid var(--line);white-space:nowrap}
 th{font-size:12px;font-weight:500;color:var(--sub);border-top:0}
 :is(th,td):first-child{text-align:left}
+@media (max-width:420px){th,td{padding:8px 6px}}
 .try{padding:14px;display:flex;flex-direction:column;gap:10px}
 textarea{width:100%;min-height:64px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px;resize:vertical}
 .btns{display:flex;flex-wrap:wrap;gap:6px}

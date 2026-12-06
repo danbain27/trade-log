@@ -1,5 +1,5 @@
 // 설치한 뒤 인터넷 없이도 열리게 앱 파일만 담아 둔다. 기록은 여기에 담지 않는다.
-const CACHE = 'trade-log-0177c952681e';
+const CACHE = 'trade-log-c5349d75efd5';
 const FILES = ["./","app.js","engine.js","extra.js","icon-180.png","icon-192.png","icon-512.png","ingest.js","manifest.webmanifest","parse.js","sample.js","signals.js","store.js","styles.css"];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('trade-log-') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));

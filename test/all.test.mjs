@@ -102,7 +102,7 @@ test('저장: 다시 열어도 남고, 잘못된 백업은 아무것도 바꾸�
   const ls = { getItem: (k) => m[k] ?? null, setItem: (k, v) => { m[k] = v; } };
   const s = createStore(ls);
   s.setNote('a', { memo: '메모', tags: [], mistakes: [] });
-  s.add({ fills: [F('12', '', '매수', 1, 1, { id: 'z' })], cash: [{ id: 'c', kind: '배당', amt: 1 }] });
+  s.add({ fills: [F('12', '', '매수', 1, 1, { id: 'z' })], cash: [{ id: 'c', d: '2026-11-12', kind: '배당', amt: 1 }] });
   const t = createStore(ls);
   assert.equal(t.notes().a.memo, '메모');
   for (const bad of ['{"x":1}', 'null', '글자', '{"notes":{},"fills":[]}']) assert.throws(() => t.restore(bad));

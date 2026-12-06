@@ -48,7 +48,7 @@
         <label>구분<select id="a-side"><option>매수</option><option>매도</option></select></label>
         <label>날짜<input id="a-d" type="date" required></label>
         <label>종목명<input id="a-name" required maxlength="40" list="names"></label>
-        <label>시각<input id="a-t" type="time"></label>
+        <label>시각(모르면 비움)<input id="a-t" type="time"></label>
         <label>수량(주)<input id="a-qty" inputmode="numeric" required></label>
         <label>체결가(원)<input id="a-px" inputmode="decimal" required></label>
         <label>증권사<input id="a-broker" required maxlength="20" list="brokers"></label>
@@ -175,7 +175,7 @@
     <ul class="card steps plain">
       <li><strong>기록은 이 기기에만 있습니다</strong><span>가입이 없고 기록을 어디로도 보내지 않아 만든 사람도 볼 수 없습니다. 인터넷은 앱 파일을 GitHub 에서 내려받고 새 판이 있는지 볼 때만 씁니다. 대신 앱을 지우거나 기기를 바꾸면 사라지니 수신함 맨 아래에서 가끔 백업을 받아 두세요. 다른 기기로 옮길 때도 백업을 씁니다.</span></li>
       <li><strong>투자 권유가 아닙니다</strong><span>종목이나 매매 시점을 추천하지 않습니다. 신호는 내가 적은 기록에 내가 정한 규칙을 대어 본 것입니다.</span></li>
-      <li><strong>비용은 추정일 수 있습니다</strong><span>수수료 0.015%, 매도 세금 0.20%(ETF 는 0)로 계산합니다. 정확한 값은 직접 적거나 거래내역 파일로 넣으세요.</span></li>
+      <li><strong>비용은 추정일 수 있습니다</strong><span>수수료 0.015%, 매도 세금 0.20%(ETF·ETN 은 0)로 계산합니다. 세금이 잘못 붙은 ETF 는 세금 칸에 0 을 적으세요. 정확한 값은 직접 적거나 거래내역 파일로 넣으세요.</span></li>
       <li><strong>아직 안 되는 것</strong><span>해외 주식, 현재가 자동으로 받기, 앱이 닫혀 있을 때의 알림. 증권사마다 알림 문구가 달라 못 읽는 것이 있을 수 있습니다.</span></li>
     </ul>
   </section>
@@ -187,7 +187,7 @@
     <div class="card try">
       <textarea id="note-text" aria-label="알림 문구" placeholder="[영웅문S#] [체결] 삼성전자 매수 3주 196,800원"></textarea>
       <div class="btns"><select id="note-acct" aria-label="넣을 계좌"><option>일반</option><option>ISA</option><option>연금</option></select><button id="note-add" type="button">기록에 넣기</button></div>
-      <p class="note">한 줄에 알림 하나. 날짜와 시각은 넣는 순간으로 적힙니다.</p>
+      <p class="note">한 줄에 알림 하나. 날짜와 시각은 넣는 순간으로 적히니 알림은 받은 날 붙여넣으세요. 여러 줄은 오래된 것부터 위에서 아래로 붙여넣는 것이 좋습니다(최신이 위인 순서도 알아봅니다).</p>
       <div class="result" id="note-out" role="status"></div>
     </div>
     <h2>거래내역 파일 가져오기</h2>

@@ -104,7 +104,7 @@ test('예시: 내 기록과 섞이지 않고, 지우면 내 것만 남는다', (
   assert.equal(acctKey({ broker: '키움', acct: 'ISA' }), '키움 ISA');
 });
 test('저장: 현재가가 없던 옛 자료도 그대로 열린다', () => {
-  const old = JSON.stringify({ notes: {}, fills: [{ id: 'a' }], cash: [], inbox: [], fired: [], set: { tags: [], mistakes: [], fields: [], rules: [] }, started: true });
+  const old = JSON.stringify({ notes: {}, fills: [{ id: 'a', broker: '키움', acct: '일반', d: '2026-11-02', t: '09:00:00', code: '005930', name: '삼성전자', side: '매수', qty: 1, px: 1000 }], cash: [], inbox: [], fired: [], set: { tags: [], mistakes: [], fields: [], rules: [] }, started: true });
   const s = createStore({ getItem: () => old, setItem: () => {} });
   assert.deepEqual([s.ok(), s.fills().length, s.prices(), s.sampleHidden()], [true, 1, {}, false]);
 });

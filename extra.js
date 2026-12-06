@@ -3,6 +3,13 @@ import { METRICS, checkRule, evaluate, rehearse, ruleText } from './signals.js';
 import { sampleData } from './sample.js';
 import { inApp } from './parse.js';
 
+// 직접 적기의 시각. 비우면 00:00:00(모름): 그날 산 것은 맨 앞, 판 것은 맨 뒤로 본다(파일로 넣은 체결과 같은 규칙).
+// 예전에는 매수 09:00·매도 15:00 으로 채워서, 파일로 넣은 15:25 매수보다 매도가 먼저 계산됐다.
+export function manualTime(t) {
+  const s = String(t ?? '').trim();
+  return /^\d{1,2}:\d{2}$/.test(s) ? `${s.padStart(5, '0')}:00` : '00:00:00';
+}
+
 export function setupExtra({ $, esc, won, store, localDay, toN, allFills, codeMap, book, buildNow, noteOf, refresh, personal }) {
   // ---------- 직접 적기 ----------
   $('add-open').addEventListener('click', () => {
@@ -23,7 +30,7 @@ export function setupExtra({ $, esc, won, store, localDay, toN, allFills, codeMa
       $('add-out').textContent = bad;
       return;
     }
-    const f = { id: `m-${Date.now()}`, broker: val('a-broker'), acct: val('a-acct'), d: val('a-d'), t: `${val('a-t') || (val('a-side') === '매수' ? '09:00' : '15:00')}:00`, code: codeMap()[val('a-name')] || '', name: val('a-name'), side: val('a-side'), qty, px, kind: '', ord: '', src: '직접', status: '확정' };
+    const f = { id: `m-${Date.now()}`, broker: val('a-broker'), acct: val('a-acct'), d: val('a-d'), t: manualTime(val('a-t')), code: codeMap()[val('a-name')] || '', name: val('a-name'), side: val('a-side'), qty, px, kind: '', ord: '', src: '직접', status: '확정' };
     if (Number.isFinite(fee)) f.fee = fee;
     if (Number.isFinite(tax)) f.tax = tax;
     store.start();

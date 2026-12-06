@@ -1,4 +1,4 @@
-import { FEE, acctKey, buildBook, costOf, drawdown, flow, groupBy, inPeriod, periodRange, roundsOf, summary } from './engine.js';
+import { FEE, acctKey, buildBook, costOf, drawdown, flow, groupBy, inPeriod, man1, periodRange, pct, pp, ridMoves, roundsOf, sgn, summary, won } from './engine.js';
 import { CSV_HEAD, fromCsv, fromNotes } from './ingest.js';
 import { sampleData } from './sample.js';
 import { setupExtra } from './extra.js';
@@ -7,10 +7,6 @@ import { createStore } from './store.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const won = (n) => Math.round(n).toLocaleString('ko-KR');
-const sgn = (n) => `${Math.round(n) > 0 ? '+' : ''}${won(n)}`.replace('-', '−');
-const pct = (n, k = 1) => `${n > 0 ? '+' : ''}${(n * 100).toFixed(k)}%`.replace('-', '−');
-const pp = (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)}%`.replace('-', '−');
 const cls = (n) => (n > 0 ? 'up' : n < 0 ? 'down' : '');
 const WD = '일월화수목금토';
 const wday = (d) => WD[new Date(`${d}T00:00:00`).getDay()];
@@ -39,6 +35,13 @@ const allFills = () => [...DEMO.fills, ...store.fills().filter(shown)];
 const myFills = () => allFills().filter((f) => !isSample(f));
 const allCash = () => store.cash().filter(shown);
 const book = (key = costKey) => buildBook(allFills(), FEE[key]);
+// 체결을 넣거나 지워 rid(계좌|처음 산 날|종목)가 바뀌면 태그·메모를 새 rid 로 옮긴다
+function keepNotes(change, pairs = {}) {
+  const before = book().ridOf;
+  const out = change();
+  for (const [from, to] of ridMoves(before, book().ridOf, pairs)) store.moveNote(from, to);
+  return out;
+}
 const codeMap = () => Object.fromEntries(allFills().filter((f) => f.code).map((f) => [f.name, f.code]));
 // 데모는 전부 갭하락 전략이라 따로 적지 않아도 그 태그가 붙는다
 const noteOf = (rid) => store.notes()[rid] || { tags: DEMO.meta[rid] ? ['갭하락'] : [], mistakes: [], memo: '', fields: {} };
@@ -77,10 +80,12 @@ function shortDay(d) {
 }
 const tableHead = (cols) => `<div class="tb th" role="row">${cols.map((c, i) => `<span role="columnheader"${i > 1 ? ' class="n"' : ''}>${c}</span>`).join('')}</div>`;
 const money = (v) => won(Math.round(v));
+// 시각을 모르는 체결(00:00:00)은 시각을 비워 보여 준다
+const clockText = (t) => (!t || t === '00:00:00' ? '' : String(t).slice(0, 5));
 // 펼쳤을 때 보이는 체결 하나하나
 function fillLine(f) {
   const c = costOf(f, FEE[costKey]);
-  return `<div class="one"><div><b class="${f.side === '매수' ? 'up' : 'down'}">${esc(f.side)}</b> ${esc(shortDay(f.d))} ${esc(f.t.slice(0, 5))}${f.kind ? ` ${esc(f.kind)}` : ''} ${f.status === '확정' ? '' : chip(f.status)}</div><div class="n">${won(f.qty)}주 × ${won(f.px)}원 = <b>${won(c.amt)}원</b></div>
+  return `<div class="one"><div><b class="${f.side === '매수' ? 'up' : 'down'}">${esc(f.side)}</b> ${esc(shortDay(f.d))} ${esc(clockText(f.t))}${f.kind ? ` ${esc(f.kind)}` : ''} ${f.status === '확정' ? '' : chip(f.status)}</div><div class="n">${won(f.qty)}주 × ${won(f.px)}원 = <b>${won(c.amt)}원</b></div>
     <div class="r-sub"><span>수수료 ${won(c.fee)}${f.side === '매도' ? ` · 세금 ${won(c.tax)}` : ''}${c.est ? ' (추정)' : ''}</span><span>${esc(f.src)}${f.ord ? ` ${esc(f.ord)}` : ''}</span></div>
     ${isDemo(f) ? '' : `<button type="button" class="ghost mini" data-del="${esc(f.id)}">지우기</button>`}
     ${f.raw ? `<div class="raw">${esc(f.raw)}</div>` : ''}
@@ -110,7 +115,7 @@ function renderFills() {
   const [fb, fa, fs, q] = ['f-broker', 'f-acct', 'f-status', 'f-q'].map((id) => $(id).value.trim());
   const range = periodRange($('f-period').value, localDay(), $('f-from').value, $('f-to').value);
   const ok = (x) => (!fb || x.broker === fb) && (!fa || x.acct === fa) && inPeriod(x.d, range);
-  const hit = (f) => ok(f) && (!fs || f.status === fs) && (!q || f.name.includes(q) || f.code.includes(q));
+  const hit = (f) => ok(f) && (!fs || f.status === fs) && (!q || String(f.name ?? '').includes(q) || String(f.code ?? '').includes(q));
   const b = book();
   const { orphans, trades } = b;
   const items = allFills().filter(hit);
@@ -138,7 +143,7 @@ function renderFlow(tr) {
   FLOW = null;
   if (!rows.length) return;
   const s = summary(tr);
-  const man = (v) => (Math.abs(v) < 1e4 ? won(v) : `${(Math.round(v / 1e3) / 10).toLocaleString('ko-KR')}만`).replace('-', '−');
+  const man = (v) => (Math.abs(v) < 1e4 ? won(v) : `${((Math.round(v / 1e3) / 10) || 0).toLocaleString('ko-KR')}만`).replace('-', '−');
   const lab = (k) => (unit === 'month' ? `${k.slice(2, 4)}/${k.slice(5)}` : k.slice(5).replace('-', '/'));
   const full = (k) => (unit === 'month' ? `${k.slice(0, 4)}년 ${+k.slice(5)}월` : unit === 'week' ? `${dayName(k)}부터 한 주` : dayName(k));
   const [W, L, R0, T, H1, GAP, H2, B] = [360, 50, 8, 10, 110, 44, 78, 22];
@@ -257,7 +262,7 @@ function tradeRow(t) {
   return `<details class="row"><summary class="tb"><span><b>${esc(shortDay(t.d))}</b></span><span class="r-name">${esc(t.name)}</span><span class="n">${won(t.qty)}</span><span class="n">${money(t.avg)}</span><span class="n">${money(t.px)}</span>
     <span class="n ${cls(Math.round(t.pnl))}"><b>${sgn(t.pnl)}</b><small>${pct(t.ret)}</small></span>
     <span class="r-sub sub"><span>${esc(acctKey(t))}</span><span>보유 ${t.days}일</span>${t.src === '예시' ? '<span class="chip wait">예시</span>' : ''}${t.reason ? `<span class="chip ${t.reason === '전날 잔고' ? 'warn' : ''}">${esc(t.reason)}</span>` : ''}${t.status !== '확정' ? chip(t.status) : ''}${tagChips(noteOf(t.rid))}</span></summary>
-    <div class="detail"><dl><dt>판 날</dt><dd>${dayName(t.d)} ${esc(t.t.slice(0, 5))}</dd><dt>산 금액</dt><dd>${won(t.basis)}원</dd><dt>판 금액</dt><dd>${won(t.px * t.qty)}원</dd>
+    <div class="detail"><dl><dt>판 날</dt><dd>${dayName(t.d)} ${esc(clockText(t.t))}</dd><dt>산 금액</dt><dd>${won(t.basis)}원</dd><dt>판 금액</dt><dd>${won(t.px * t.qty)}원</dd>
     <dt>비용 전</dt><dd>${sgn(t.gross)}원</dd><dt>수수료·세금</dt><dd>${won(t.cost)}원 (매수 수수료 포함)</dd>${demoInfo(t.rid)}</dl>${editor(t.rid)}</div></details>`;
 }
 // 결과 탭의 요약과 목록은 같은 조건으로 거른 같은 거래를 쓴다
@@ -303,21 +308,25 @@ function table(title, rows, head, note = '') {
   return `<div><h2>${title}</h2>${note ? `<p class="note">${note}</p>` : ''}<div class="card tbl">${rows.length ? `<table><thead><tr><th>${head}</th><th>매도</th><th>승률</th><th>건당</th><th>실현손익</th></tr></thead><tbody>${
     rows.map((x) => `<tr><td>${esc(x.k)}</td><td>${x.n}건</td><td>${Math.round((x.win / x.n) * 100)}%</td><td class="${cls(x.ret)}">${pct(x.ret, 2)}</td><td class="${cls(x.pnl)}">${sgn(x.pnl)}원</td></tr>`).join('')}</tbody></table>` : '<div class="empty">해당 거래가 없습니다.</div>'}</div></div>`;
 }
+// 휴대폰(약 325px 폭)에서 520 폭 그림이 0.6배로 줄어도 글자가 읽히게 크게 쓰고, 막대가 많으면 글자를 건너뛴다(금액은 막대를 누르면 나오는 title 에 남김)
 function bars(rows, label, name) {
-  const [W, H, B] = [520, 200, 24];
+  const [W, H, B] = [520, 220, 30];
   const mx = Math.max(1, ...rows.map((r) => Math.abs(r.pnl)));
   const top = rows.some((r) => r.pnl > 0) ? Math.max(0, ...rows.map((r) => r.pnl)) : 0;
   const low = Math.min(0, ...rows.map((r) => r.pnl));
-  const k = (H - B - 44) / (top - low || mx);
-  const zero = 22 + top * k;
+  const k = (H - B - 56) / (top - low || mx);
+  const zero = 28 + top * k;
   const slot = W / rows.length;
   const bw = Math.min(70, slot * 0.62);
   const short = rows.length > 4;
+  const step = Math.ceil(rows.length / 6);
+  const fs = rows.length > 4 ? 18 : 20;
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${name}"><line x1="0" x2="${W}" y1="${zero}" y2="${zero}" stroke="var(--line)"/>${rows.map((r, i) => {
     const h = Math.max(1, Math.abs(r.pnl) * k);
     const x = slot * (i + 0.5);
     const c = r.pnl >= 0 ? 'var(--up)' : 'var(--down)';
-    return `<rect x="${x - bw / 2}" y="${r.pnl >= 0 ? zero - h : zero}" width="${bw}" height="${h}" rx="3" fill="${r.pnl >= 0 ? 'var(--up-mark)' : 'var(--down-mark)'}"/><text x="${x}" y="${r.pnl >= 0 ? zero - h - 6 : zero + h + 14}" text-anchor="middle" font-size="${short ? 11 : 12}" font-weight="600" fill="${c}">${short ? `${(r.pnl / 1e4).toFixed(1).replace('-', '−')}만` : sgn(r.pnl)}</text><text x="${x}" y="${H - 4}" text-anchor="middle" font-size="11" fill="var(--sub)">${label(r.k)}</text>`;
+    const show = (rows.length - 1 - i) % step === 0;
+    return `<rect x="${x - bw / 2}" y="${r.pnl >= 0 ? zero - h : zero}" width="${bw}" height="${h}" rx="3" fill="${r.pnl >= 0 ? 'var(--up-mark)' : 'var(--down-mark)'}"><title>${esc(label(r.k))} ${sgn(r.pnl)}원</title></rect>${show ? `<text x="${x}" y="${r.pnl >= 0 ? zero - h - 6 : zero + h + fs}" text-anchor="middle" font-size="${fs}" font-weight="600" fill="${c}">${short ? man1(r.pnl) : sgn(r.pnl)}</text><text x="${x}" y="${H - 6}" text-anchor="middle" font-size="17" fill="var(--sub)">${label(r.k)}</text>` : ''}`;
   }).join('')}</svg>`;
 }
 function curve(range) {
@@ -335,7 +344,7 @@ function curve(range) {
   const [W, H, L, R, T, Bt] = [520, 220, 56, 60, 14, 26];
   const X = (i) => L + (i / (a.eq.length - 1)) * (W - L - R);
   const Y = (v) => T + ((hi - v) / (hi - lo || 1)) * (H - T - Bt);
-  const man = (v) => `${Math.round(v / 1e4).toLocaleString('ko-KR')}만`;
+  const man = (v) => `${(Math.round(v / 1e4) || 0).toLocaleString('ko-KR')}만`;
   const path = (v) => v.map((e, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(e).toFixed(1)}`).join('');
   const step = ([10, 20, 50, 100, 200, 500].find((s) => (hi - lo) / 1e4 / s <= 5) || 1000) * 1e4;
   let g = '';
@@ -398,17 +407,19 @@ function renderInbox() {
   $('alert-list').innerHTML = [...DEMO.alerts].reverse().map((a) => `<div class="item"><div>${esc(a.txt)}<div class="r-sub">${esc(a.t)}</div></div></div>`).join('') || '<div class="empty">경고가 없습니다.</div>';
 }
 $('note-add').addEventListener('click', () => {
-  const r = fromNotes($('note-text').value, { codes: codeMap(), acct: $('note-acct').value, existing: myFills() });
+  const r = fromNotes($('note-text').value, { codes: codeMap(), acct: $('note-acct').value, existing: myFills(), existingCash: store.cash().filter((c) => !isSample(c)) });
   if (!r.log.length) {
     $('note-out').textContent = '붙여넣은 문구가 없습니다.';
     return;
   }
-  store.add(r);
+  keepNotes(() => store.add(r));
   $('note-text').value = '';
   const n = (k) => r.log.filter((x) => x.res === k).length;
-  $('note-out').textContent = ['반영', '배당', '확인 필요', '합침', '무시'].filter(n).map((k) => `${k} ${n(k)}건`).join(' · ');
+  $('note-out').textContent = ['반영', '배당', '확인 필요', '합침', '무시'].filter(n).map((k) => `${k} ${n(k)}건`).join(' · ') + (r.flipped ? ' · 최신이 위인 순서로 보고 아래 줄부터 넣었습니다' : '');
   renderAll();
 });
+// 파일의 줄을 왜 못 읽었는지 쉬운 말로
+const WHY = { 일자: '일자가 2026-12-05 꼴이 아님', 시각: '시각이 09:03:11 꼴이 아님', 구분: '구분이 매수·매도가 아님', 수량: '수량이 0 보다 큰 수가 아님', 단가: '단가가 0 보다 큰 수가 아님' };
 $('csv-file').addEventListener('change', async (e) => {
   const file = e.target.files[0];
   if (!file) return;
@@ -416,8 +427,8 @@ $('csv-file').addEventListener('change', async (e) => {
   let text = new TextDecoder('utf-8').decode(buf);
   if (text.includes('�')) text = new TextDecoder('euc-kr').decode(buf);
   const r = fromCsv(text, myFills(), localDay());
-  if (!r.error) store.add(r);
-  $('csv-out').textContent = r.error ? `넣지 않았습니다. ${r.error}` : `확정 ${r.fills.length}건(잠정에서 바뀐 것 ${r.replace.length}건) · 이미 있던 체결 ${r.dup}건${r.bad.length ? ` · 읽지 못한 줄 ${r.bad.length}개(${r.bad.slice(0, 5).map((x) => `${x}번째: ${r.why[x]}`).join(', ')})` : ''}`;
+  if (!r.error) keepNotes(() => store.add(r), r.pairs);
+  $('csv-out').textContent = r.error ? `넣지 않았습니다. ${r.error}` : `확정 ${r.fills.length}건(잠정에서 바뀐 것 ${r.replace.length}건) · 이미 있던 체결 ${r.dup}건${r.bad.length ? ` · 읽지 못한 줄 ${r.bad.length}개(${r.bad.slice(0, 5).map((x) => `${x}번째: ${WHY[r.why[x]] || r.why[x]}`).join(', ')}). 그 줄을 고쳐 같은 파일을 다시 넣으면 빠진 줄만 더해집니다` : ''}`;
   e.target.value = '';
   renderAll();
 });
@@ -455,12 +466,21 @@ $('bk-load').addEventListener('click', () => {
     return;
   }
   bkSure = null;
+  const prev = store.dump();
   try {
     store.restore(t);
-    $('bk-out').textContent = '되돌렸습니다.';
+  } catch (err) {
+    $('bk-out').textContent = `백업 내용이 아닙니다${err.userText ? `(${err.userText})` : ''}. 바뀐 것은 없습니다.`;
+    return;
+  }
+  try {
     renderAll();
+    $('bk-out').textContent = '되돌렸습니다.';
   } catch {
-    $('bk-out').textContent = '백업 내용이 아닙니다. 바뀐 것은 없습니다.';
+    // 화면에 못 그리는 백업이면 원래 기록으로 되돌린다
+    store.restore(prev);
+    renderAll();
+    $('bk-out').textContent = '이 백업은 화면에 그리지 못해 되돌리지 않았습니다. 지금 기록은 그대로입니다.';
   }
 });
 
@@ -480,7 +500,7 @@ document.addEventListener('click', (e) => {
     extra.renderSignals();
   } else if (b.dataset.del) {
     if (b.dataset.sure) {
-      store.remove(b.dataset.del);
+      keepNotes(() => store.remove(b.dataset.del));
       renderAll();
     } else {
       b.dataset.sure = '1';
